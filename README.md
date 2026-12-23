@@ -32,19 +32,15 @@ Used with EdgeTX 3.0.0 on a TX15 Max and Star Citizen 5.0 on Windows 11.
 
 The normal jobs of buttons 1-6 are off while SB is in the middle, so flip SB back to brake with button 1.
 
-## Install on the radio
+## Install
 
-1. Back up your SD card first.
-2. Connect the radio as **USB Storage**.
-3. Copy the `WIDGETS` and `SCRIPTS` folders from `radio/` to the SD card.
-4. Copy `radio/MODELS/model90.yml` into `MODELS`. If you already have a `model90.yml`, rename this one to an unused number.
-5. Eject, restart the radio and select the **Star Citizen** model.
+Follow the step-by-step **[install guide](INSTALL.md)**. In short: copy the `radio` files to the SD card, copy the control profile into the game, and run the HUD if you want it. Back up your SD card first.
 
-## Install in the game
-
-1. Copy `game/layout_TX15_MAX_Power_exported.xml` into `StarCitizen\LIVE\user\client\0\controls\mappings`.
-2. Connect the radio and choose **USB Joystick**, then start the game.
-3. Load **TX15_MAX_Power** in the game's control profiles. It expects the radio to be joystick 1.
+| Folder | What is in it |
+|---|---|
+| `radio` | The model, its screen and a dim blue light script for the gimbals |
+| `game` | The Star Citizen control profile |
+| `hud` | The HUD program and its source code |
 
 ## The HUD
 
@@ -62,9 +58,7 @@ The normal jobs of buttons 1-6 are off while SB is in the middle, so flip SB bac
 | Ctrl+Alt+arrow keys | Nudge |
 | Ctrl+Alt+Q | Quit |
 
-**Show it only in the pilot seat (optional).** In the game, open Options > Comms, FOIP, VR & Head Tracking and set Game Telemetry to Yes. Create `passphrase.txt` next to the program and paste the Game Telemetry Passphrase into it. Keep that file private. Without it, the HUD is always on.
-
-The program is not signed, so Windows may warn about it. To build it yourself, run `hud/build.cmd`. It uses the compiler that comes with Windows.
+It can also show itself only while you are in the pilot seat. The [install guide](INSTALL.md#show-it-only-in-the-pilot-seat) explains how.
 
 ### What it reads
 
