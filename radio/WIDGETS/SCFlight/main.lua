@@ -1,7 +1,8 @@
 -- SCFlight: live Star Citizen control display for the RadioMaster TX15 / TX15 MAX.
 -- Reads the outputs of the "Star Citizen" model. It only displays; it controls nothing.
 -- The instruments show your stick inputs, not the ship's real attitude or speed.
--- Highlights are blue in SCM and violet in NAV.
+-- Names, colors and sections come from layout.lua beside this file, which the Radio HUD app writes.
+-- If that file is missing or broken, the standard set below is used.
 
 local color = {
   back  = lcd.RGB(18, 21, 28),    card  = lcd.RGB(29, 34, 44),    track = lcd.RGB(48, 55, 69),
@@ -11,7 +12,15 @@ local color = {
   coral = lcd.RGB(240, 132, 122), green = lcd.RGB(126, 200, 160),
 }
 
--- What each control does. Edit the words here if you change a binding in the game.
+local shades = {
+  white = color.text, grey = color.soft, coral = color.coral, red = lcd.RGB(244, 104, 100),
+  orange = lcd.RGB(244, 160, 84), amber = color.amber, green = color.green, lime = lcd.RGB(112, 212, 124),
+  teal = lcd.RGB(72, 204, 204), blue = color.blue, royal = lcd.RGB(104, 160, 255),
+  violet = color.violet, pink = lcd.RGB(240, 120, 190),
+}
+local show = { top = true, mid = true, act = true, but = true }
+
+-- What each control does, unless layout.lua says otherwise
 local modes = {
   { src = "sa", tag = "SA  Throttle", "Forward", "Fwd / Rev", "Reverse",
     tint = { color.green, color.amber, color.coral } },
@@ -19,8 +28,8 @@ local modes = {
     tint = { color.blue, color.amber, color.violet } },
   { src = "sc", tag = "SC  Stick", "Flight", "Hover", "Precise",
     tint = { color.green, color.amber, color.amber } },
-  { src = "sd", tag = "SD  Gear", "Up", "-", "Down",
-    tint = { color.text, color.soft, color.blue } },
+  { src = "sd", tag = "SD  Gear", "Up", "Views", "Down",
+    tint = { color.text, color.blue, color.blue } },
 }
 local accent = color.blue   -- set on every refresh from the SB mode
 local actions = {
@@ -51,7 +60,50 @@ local power = {
   { src = "ch25", tag = "5 Shields", name = "Less", tint = color.blue, low = true },
   { src = "ch25", tag = "6 Shields", name = "More", tint = color.blue },
 }
-local reset = { src = "ch26", tag = "R right", name = "Reset", tint = color.amber }
+-- With SD in the middle, buttons 1 to 3 pick a camera view instead. Reset and the views share
+-- one channel, so each tile lights only at its own level (`at`).
+local views = {
+  { src = "ch26", at = -512, tag = "1 View", name = "In / out", tint = color.blue },
+  { src = "ch26", at = 512,  tag = "2 View", name = "Saved 1",  tint = color.violet },
+  { src = "ch26", at = 1024, tag = "3 View", name = "Saved 2",  tint = shades.teal },
+}
+local reset = { src = "ch26", at = -1024, tag = "R right", name = "Reset", tint = color.amber }
+
+-- layout.lua returns lists of words: { "act1", "SE", "Boost", "coral" }
+local function customize()
+  local chunk = loadScript("/WIDGETS/SCFlight/layout.lua", "tx")
+  if not chunk then return end
+  local ok, rows = pcall(chunk)
+  if not ok or type(rows) ~= "table" then return end
+  local where = { sa = modes[1], sb = modes[2], sc = modes[3], sd = modes[4], reset1 = reset }
+  for i = 1, 6 do
+    where["act" .. i], where["but" .. i], where["pow" .. i] = actions[i], buttons[i], power[i]
+  end
+  for i = 1, 3 do where["view" .. i] = views[i] end
+  for _, row in ipairs(rows) do
+    if type(row) == "table" then
+      local t = where[row[1]]
+      if row[1] == "show" then
+        local s, any = {}, false
+        for i = 2, #row do
+          if show[row[i]] ~= nil then s[row[i]] = true; any = true end
+        end
+        if any then for k in pairs(show) do show[k] = s[k] or false end end
+      elseif t and t.tint and type(t.tint) == "table" then
+        t.tag = row[2] or t.tag
+        for i = 1, 3 do
+          t[i] = row[1 + i * 2] or t[i]
+          t.tint[i] = shades[row[2 + i * 2]] or t.tint[i]
+        end
+      elseif t then
+        t.tag, t.name = row[2] or t.tag, row[3] or t.name
+        if row[4] == "" then t.tint = nil else t.tint = shades[row[4]] or t.tint end
+      end
+    end
+  end
+end
+customize()
+
 local GLOW = 30   -- hundredths of a second a tile stays lit after a quick tap
 
 local floor = math.floor
@@ -60,6 +112,22 @@ local fonts = { DBLSIZE, MIDSIZE, 0, SMLSIZE }
 local function value(source)
   local v = getValue(source)
   return type(v) == "number" and v or 0
+end
+
+-- Says the SB mode once the switch has rested, so passing through the middle stays quiet.
+-- Nothing is said when the radio starts.
+local SOUNDS = "/WIDGETS/SCFlight/snd/"
+local SETTLE = 30   -- hundredths of a second
+local words = { "combat", "power", "quantum" }
+local spoken, resting, since
+
+local function announce()
+  local v, now = value("sb"), getTime()
+  local p = v < -300 and 1 or v > 300 and 3 or 2
+  if p ~= resting then resting, since = p, now end
+  if p == spoken or now - since < SETTLE then return end
+  if spoken then playFile(SOUNDS .. words[p] .. ".wav") end
+  spoken = p
 end
 
 local function rect(x, y, width, height, c)
@@ -106,7 +174,9 @@ local function tile(x, y, width, height, t, strip)
   local now = getTime()
   local v = value(t.src)
   if t.low then v = -v end   -- "Less" buttons pull their channel down
-  if v > 0 then t.lit = now end
+  local hit = v > 0
+  if t.at then hit = math.abs(v - t.at) < 256 end
+  if hit then t.lit = now end
   local on = t.lit ~= nil and now - t.lit <= GLOW
   card(x, y, width, height, on and (t.tint or accent) or color.card, 6)
   if strip and not on then rect(x + 10, y + height - 5, width - 20, 3, t.tint) end
@@ -143,7 +213,7 @@ local function movePanel(x, y, width, height)
   text(x + 10, y + 4, 60, 18, "Move", color.soft, 4, "left")
   text(x + width - 74, y + 4, 64, 18, "Up / down", color.soft, 4, "right")
   local size = floor(math.min(height - 34, width - 52))
-  local px, py = floor(x + 12), floor(y + 26)
+  local px, py = floor(x + 12), floor(y + 26 + (height - 34 - size) / 2)
   local mid, travel = floor(size / 2), floor(size / 2) - 9
   card(px, py, size, size, color.back, 8)
   rect(px + mid, py + 6, 1, size - 12, color.track)
@@ -162,7 +232,7 @@ local function turnPanel(x, y, width, height)
   card(x, y, width, height, color.card, 8)
   text(x + 10, y + 4, width - 20, 18, "Turn", color.soft, 4, "left")
   local radius = floor(math.min(height - 46, width - 24) / 2)
-  local cx, cy = floor(x + width / 2), floor(y + 20 + radius)
+  local cx, cy = floor(x + width / 2), floor(y + 20 + radius + (height - 46 - radius * 2) / 2)
   lcd.drawFilledCircle(cx, cy, radius, color.track)
   lcd.drawFilledCircle(cx, cy, radius - 2, color.back)
   rect(cx - radius + 4, cy, 8, 1, color.soft)
@@ -205,10 +275,11 @@ local function thrustPanel(x, y, width, height)
 end
 
 local function refresh(w, event)
+  announce()
   local full = event ~= nil
   local width, height = full and LCD_W or w.zone.w, full and LCD_H or w.zone.h
   rect(0, 0, width, height, color.back)
-  accent = value("sb") > 300 and color.violet or color.blue
+  accent = value("sb") > 300 and modes[2].tint[3] or modes[2].tint[1]
   local g = 6
 
   if width < 380 or height < 200 then   -- small zone: just the four modes, two by two
@@ -219,28 +290,42 @@ local function refresh(w, event)
     return
   end
 
+  -- The sticks take the space that is left; without them, the other rows grow to fill the screen
   local modeH, tileH = floor(height * 0.17), floor(height * 0.155)
-  local modeW = floor((width - g * 5) / 4)
-  for i, m in ipairs(modes) do mode(g + (i - 1) * (modeW + g), g, modeW, modeH, m) end
+  local rows = (show.top and 1 or 0) + (show.mid and 1 or 0) + (show.act and 1 or 0) + (show.but and 1 or 0)
+  local free = height - g * (rows + 1)
+  local fixed = (show.top and modeH or 0) + (show.act and tileH or 0) + (show.but and tileH or 0)
+  if not show.mid then modeH, tileH = floor(modeH * free / fixed), floor(tileH * free / fixed) end
+  local y = g
 
-  local y2 = height - g - tileH
-  local y1 = y2 - g - tileH
+  if show.top then
+    local modeW = floor((width - g * 5) / 4)
+    for i, m in ipairs(modes) do mode(g + (i - 1) * (modeW + g), y, modeW, modeH, m) end
+    y = y + modeH + g
+  end
+  if show.mid then
+    local mid = free - fixed
+    local side = floor((width - g * 4) * 0.36)
+    movePanel(g, y, side, mid)
+    turnPanel(g * 2 + side, y, side, mid)
+    thrustPanel(g * 3 + side * 2, y, width - g * 4 - side * 2, mid)
+    y = y + mid + g
+  end
   local tileW = floor((width - g * 7) / 6)
   local sb = value("sb")
   local powering = sb > -300 and sb < 300
+  local sd = value("sd")
+  local viewing = sd > -300 and sd < 300
   for i = 1, 6 do
-    local x = g + (i - 1) * (tileW + g)
-    tile(x, y1, tileW, tileH, powering and i == 6 and reset or actions[i])
-    tile(x, y2, tileW, tileH, powering and power[i] or buttons[i], true)
+    local x, ty = g + (i - 1) * (tileW + g), y
+    if show.act then
+      tile(x, ty, tileW, tileH, powering and i == 6 and reset or actions[i])
+      ty = ty + tileH + g
+    end
+    if show.but then
+      tile(x, ty, tileW, tileH, viewing and views[i] or powering and power[i] or buttons[i], true)
+    end
   end
-
-  local top = modeH + g * 2
-  local mid = y1 - g - top
-  local side = floor((width - g * 4) * 0.36)
-  local last = width - g * 4 - side * 2
-  movePanel(g, top, side, mid)
-  turnPanel(g * 2 + side, top, side, mid)
-  thrustPanel(g * 3 + side * 2, top, last, mid)
 end
 
 return {
@@ -249,5 +334,5 @@ return {
   create = function(zone, options) return { zone = zone, options = options } end,
   update = function(w, options) w.options = options end,
   refresh = refresh,
-  background = function() end,
+  background = announce,
 }

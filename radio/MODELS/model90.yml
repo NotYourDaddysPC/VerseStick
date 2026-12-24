@@ -403,6 +403,23 @@ mixData:
    speedDown: 0
    name: "SW1"
  -
+   destCh: 10
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: REPL
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: -100
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
    destCh: 11
    srcRaw: "SW2"
    carryTrim: 1
@@ -420,6 +437,23 @@ mixData:
    speedDown: 0
    name: "SW2"
  -
+   destCh: 11
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: REPL
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: -100
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
    destCh: 12
    srcRaw: "SW3"
    carryTrim: 1
@@ -436,6 +470,23 @@ mixData:
    speedUp: 0
    speedDown: 0
    name: "SW3"
+ -
+   destCh: 12
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: REPL
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: -100
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
  -
    destCh: 13
    srcRaw: "SW4"
@@ -709,6 +760,23 @@ mixData:
    speedDown: 0
    name: "PwrW"
  -
+   destCh: 22
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: REPL
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: 0
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
    destCh: 23
    srcRaw: "SW3"
    carryTrim: 1
@@ -727,6 +795,23 @@ mixData:
    name: "PwrE"
  -
    destCh: 23
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: REPL
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: 50
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
+   destCh: 23
    srcRaw: "SW4"
    carryTrim: 1
    mixWarn: 0
@@ -742,6 +827,23 @@ mixData:
    speedUp: 0
    speedDown: 0
    name: "PwrE"
+ -
+   destCh: 23
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: REPL
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: 0
+   offset: 0
+   swtch: "!SB1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
  -
    destCh: 24
    srcRaw: "SW5"
@@ -785,7 +887,7 @@ mixData:
    delayPrec: 0
    speedPrec: 0
    flightModes: 000000000
-   weight: 100
+   weight: -100
    offset: 0
    swtch: "TrimAilRight"
    delayUp: 0
@@ -802,7 +904,7 @@ mixData:
    delayPrec: 0
    speedPrec: 0
    flightModes: 000000000
-   weight: -100
+   weight: 0
    offset: 0
    swtch: "!SB1"
    delayUp: 0
@@ -810,6 +912,74 @@ mixData:
    speedUp: 0
    speedDown: 0
    name: "PwrR"
+ -
+   destCh: 25
+   srcRaw: "MAX"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: ADD
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: 50
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
+   destCh: 25
+   srcRaw: "SW1"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: ADD
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: -25
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
+   destCh: 25
+   srcRaw: "SW2"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: ADD
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: 25
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
+ -
+   destCh: 25
+   srcRaw: "SW3"
+   carryTrim: 1
+   mixWarn: 0
+   mltpx: ADD
+   delayPrec: 0
+   speedPrec: 0
+   flightModes: 000000000
+   weight: 50
+   offset: 0
+   swtch: "SD1"
+   delayUp: 0
+   delayDown: 0
+   speedUp: 0
+   speedDown: 0
+   name: "View"
 expoData: 
  -
    mode: 3
@@ -1273,7 +1443,7 @@ usbJoystickCh:
    21:
       mode: CH_BUTTON
       inversion: 0
-      param: 1
+      param: 0
       btn_num: 15
       switch_npos: 2
    22:
@@ -1297,9 +1467,9 @@ usbJoystickCh:
    25:
       mode: CH_BUTTON
       inversion: 0
-      param: 0
+      param: 1
       btn_num: 24
-      switch_npos: 0
+      switch_npos: 4
 radioThemesDisabled: GLOBAL
 radioGFDisabled: GLOBAL
 radioTrainerDisabled: GLOBAL
