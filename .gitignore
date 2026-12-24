@@ -1,5 +1,4 @@
-# Private: your Star Citizen telemetry passphrase and your own HUD position
+# Private: the app keeps your settings, backups and telemetry passphrase here
 passphrase.txt
 hud-settings.txt
-# Private: the app keeps your settings, backups and passphrase here
-app/data/
+data/

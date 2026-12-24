@@ -25,6 +25,16 @@ static class Native {
   [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint f);
   [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint key);
+  [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int n, IntPtr[] list);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyExW(uint code, uint type, IntPtr layout);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ToUnicodeEx(uint key, uint scan, byte[] state, [Out] char[] text, int size, uint flags, IntPtr layout);
+  // AltGr is Ctrl+Alt to Windows. True when it types something with this key (such as @) on one of this PC's keyboards, so it can't be a hotkey.
+  public static bool Types(uint key, bool shift, IntPtr[] layouts) {
+    if (layouts == null) { layouts = new IntPtr[Math.Max(0, GetKeyboardLayoutList(0, null))]; GetKeyboardLayoutList(layouts.Length, layouts); }
+    var down = new byte[256]; down[0x11] = down[0x12] = down[0xA2] = down[0xA5] = 0x80; if (shift) down[0x10] = down[0xA0] = 0x80;
+    foreach (IntPtr l in layouts) { var c = new char[8]; int n = ToUnicodeEx(key, MapVirtualKeyExW(key, 0, l), down, c, 8, 4, l); if (n < 0 || n > 0 && c[0] >= ' ') return true; }
+    return false;
+  }
 
   public static string FindRadio() {
     Guid g; HidD_GetHidGuid(out g);

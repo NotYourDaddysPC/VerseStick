@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -47,17 +48,16 @@ class Card {
   // ---- backups on this PC: a folder with the files as they were, and a list of them ----
   public class Backup { public string Folder, Title; }
   static string BackupHome(string home) { return Path.Combine(home, "backups"); }
-  static string Unfinished(string home) { return Path.Combine(home, "unfinished.txt"); }
   public static List<Backup> Backups(string home) {
     var l = new List<Backup>(); if (!Directory.Exists(BackupHome(home))) return l;
     foreach (string d in Directory.GetDirectories(BackupHome(home))) { string i = Path.Combine(d, "files.txt"); if (File.Exists(i)) l.Add(new Backup { Folder = d, Title = File.ReadAllLines(i)[0] }); }
     l.Sort(delegate(Backup a, Backup b) { return string.CompareOrdinal(a.Folder, b.Folder); }); return l;
   }
   public string MakeBackup() {
-    bool first = Backups(home).Count == 0; DateTime now = DateTime.Now; string name = now.ToString("yyyy-MM-dd HH.mm.ss"), dir = Path.Combine(BackupHome(home), name);
+    bool first = Backups(home).Count == 0; DateTime now = DateTime.Now; string name = now.ToString("yyyy-MM-dd HH.mm.ss", CultureInfo.InvariantCulture), dir = Path.Combine(BackupHome(home), name);
     for (int i = 2; Directory.Exists(dir); i++) dir = Path.Combine(BackupHome(home), name + " (" + i + ")");
     Directory.CreateDirectory(dir);
-    var list = new List<string> { (first ? "Original, before your first send, " : "") + now.ToString("MMM d, h:mm:ss tt") };
+    var list = new List<string> { (first ? "Original, before your first send, " : "") + now.ToString("MMM d, h:mm:ss tt", CultureInfo.InvariantCulture) };
     foreach (string f in new[] { ModelFile, Widget, LayoutFile, LightFile }) {
       if (!File.Exists(At(f))) { list.Add("-" + f); continue; }
       byte[] b = File.ReadAllBytes(At(f)); string to = Path.Combine(dir, f); Directory.CreateDirectory(Path.GetDirectoryName(to)); Write(to, b);
@@ -88,20 +88,39 @@ class Card {
     for (int i = 1; i < list.Length; i++) { string f = list[i].Substring(1); d[f] = list[i][0] == '-' ? null : File.ReadAllBytes(Path.Combine(backup, f)); }
     return d;
   }
-  // A send that was cut short left a note; put the old files back before anything else
+  // A send that was cut short left a note in its backup, with what each file was going to be. It only belongs to this radio
+  // if every file here is still the old one, the new one or a broken one; anything else is another radio, or was changed since.
+  public static string CutShort(string root, string home) {
+    if (!Directory.Exists(Path.Combine(root, @"WIDGETS\SCFlight"))) return null;
+    var all = Backups(home); all.Reverse();
+    foreach (var b in all) {
+      string note = Path.Combine(b.Folder, NoteName); if (!File.Exists(note)) continue;
+      var next = new Dictionary<string, string>(); foreach (string s in File.ReadAllLines(note)) { int t = s.IndexOf('\t'); if (t > 0) next[s.Substring(0, t)] = s.Substring(t + 1); }
+      bool ours = true;
+      foreach (var f in Load(b.Folder)) {
+        string p = Path.Combine(root, f.Key), n; bool model = f.Key.StartsWith(@"MODELS\");
+        if (!File.Exists(p)) { if (model && HasModel(root)) ours = false; continue; }
+        byte[] now = File.ReadAllBytes(p); if (now.Length == 0 || Array.IndexOf(now, (byte)0) >= 0 || f.Value != null && Same(now, f.Value) || next.TryGetValue(f.Key, out n) && n == Print(now)) continue;
+        ours = false;
+      }
+      if (ours) return b.Folder;
+    }
+    return null;
+  }
+  const string NoteName = "unfinished.txt";
+  static bool HasModel(string root) { string d = Path.Combine(root, "MODELS"); if (Directory.Exists(d)) foreach (string f in Directory.GetFiles(d, "*.yml")) if (IsOurs(ReadRaw(f))) return true; return false; }
+  static string Print(byte[] b) { using (var h = System.Security.Cryptography.SHA256.Create()) return b == null ? "-" : BitConverter.ToString(h.ComputeHash(b)); }
+  // Puts the old files back before anything else
   public static bool Repair(string root, string home) {
-    if (!File.Exists(Unfinished(home))) return false;
-    string b = File.ReadAllText(Unfinished(home)).Trim();
-    if (!File.Exists(Path.Combine(b, "files.txt"))) { File.Delete(Unfinished(home)); return false; }
-    if (!Directory.Exists(Path.Combine(root, @"WIDGETS\SCFlight"))) return false;      // a different radio
+    string b = CutShort(root, home); if (b == null) return false;
     var files = Load(b); Put(root, files, delegate { });
     foreach (string f in files.Keys) File.Delete(Path.Combine(root, f) + ".new");
-    File.Delete(Unfinished(home)); return true;
+    File.Delete(Path.Combine(b, NoteName)); return true;
   }
   void Change(Dictionary<string, byte[]> files, Action<int> step) {
     step(0); string b = MakeBackup();
-    step(1); File.WriteAllText(Unfinished(home), b);
-    try { Put(Root, files, step); File.Delete(Unfinished(home)); }
+    step(1); string note = Path.Combine(b, NoteName); var next = new List<string>(); foreach (var f in files) next.Add(f.Key + "\t" + Print(f.Value)); File.WriteAllLines(note, next.ToArray());
+    try { Put(Root, files, step); File.Delete(note); }
     catch (Exception e) {
       if (!(e is IOException || e is UnauthorizedAccessException || e is CardError)) throw;
       bool back = false; try { back = Repair(Root, home); } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (CardError) { }
@@ -137,7 +156,7 @@ class Card {
 
 // Files built into the app
 static class Assets {
-  public static readonly string Widget = Text("widget"), OldWidget = Text("oldwidget"), Widget1 = Text("widget1"), Widget2 = Text("widget2"), Model = Text("model"), Light = Text("light");
+  public static readonly string Widget = Text("widget"), OldWidget = Text("oldwidget"), Widget1 = Text("widget1"), Widget2 = Text("widget2"), Model = Text("model"), Light = Text("light"), OldLight = Text("oldlight");
   public static Stream Open(string n) { return typeof(Assets).Assembly.GetManifestResourceStream(n); }
   static string Text(string n) { using (var r = new StreamReader(Open(n), Encoding.GetEncoding(28591))) return r.ReadToEnd(); }
 }

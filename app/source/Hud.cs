@@ -216,9 +216,10 @@ class Hud : Window {
       Native.SetWindowLong(hwnd, -20, Native.GetWindowLong(hwnd, -20) | 0x20 | 0x80 | 0x08000000);  // click-through, no Alt+Tab, never focused
       uint[] keys = { 'H', 'P', 'S', 'Q', 0x26, 0x28, 0x25, 0x27, 'O' }, spare = { 'J', 'X', 'Z', 'K', 0x21, 0x22, 0x24, 0x23, 'U' };   // hide, position, size, quit, up, down, left, right, open
       string[] kn = { "H", "P", "S", "Q", "Up", "Down", "Left", "Right", "O" }, sn = { "J", "X", "Z", "K", "PageUp", "PageDown", "Home", "End", "U" }; string note = "";
-      for (int i = 0; i < keys.Length; i++) if (!Native.RegisterHotKey(hwnd, i + 1, 0x4003, keys[i])) {
-        bool ok = Native.RegisterHotKey(hwnd, i + 1, 0x4003, spare[i]);
-        note += "Ctrl+Alt+" + kn[i] + (ok ? " is taken, use Ctrl+Alt+" + sn[i] : " is taken") + ".  ";
+      for (int i = 0; i < keys.Length; i++) {
+        if (Take(i + 1, keys[i], false)) continue;
+        string use = Take(i + 1, spare[i], false) ? sn[i] : Take(i + 1, keys[i], true) ? "Shift+" + kn[i] : null;
+        note += "Ctrl+Alt+" + kn[i] + (use != null ? " is taken, use Ctrl+Alt+" + use : " is taken") + ".  ";
       }
       if (note != "") { KeyNote = note.Trim(); View.Notice = KeyNote; View.NoticeFrames = 450; }
       HwndSource.FromHwnd(hwnd).AddHook(Hook); Place();
@@ -230,6 +231,7 @@ class Hud : Window {
     top.Tick += delegate { if (IsVisible) Native.SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x13); }; top.Start();
     Closing += delegate { quitting = true; };
   }
+  bool Take(int id, uint key, bool shift) { return !Native.Types(key, shift, null) && Native.RegisterHotKey(hwnd, id, shift ? 0x4007u : 0x4003u, key); }
   // Free of the window so it can be tested: should the HUD be up right now?
   public static bool Want(Seat.State s, bool? byHand, bool starting, bool always) {
     if (byHand.HasValue) return byHand.Value;
@@ -241,7 +243,7 @@ class Hud : Window {
       bool was = last == Seat.State.Pilot, now = s == Seat.State.Pilot;
       if (was != now && !Set.Always) byHand = null;        // sitting down or getting up puts it back on automatic
       last = s;
-      string n = Set.Always ? "" : s == Seat.State.Refused ? "Star Citizen refused the passphrase. Paste a new one in HUD settings" : s == Seat.State.NoService ? "Waiting for Star Citizen's Game Telemetry"
+      string n = Set.Always ? "" : s == Seat.State.Refused ? "Star Citizen refused the passphrase. Paste a new one in Settings" : s == Seat.State.NoService ? "Waiting for Star Citizen's Game Telemetry"
         : s == Seat.State.Waiting || s == Seat.State.OnFoot ? "Connected. Hidden until you take the pilot seat" : "";
       if (n != "") { View.Notice = n; View.NoticeFrames = 240; } else if (now) View.NoticeFrames = 0;
     }

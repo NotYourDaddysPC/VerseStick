@@ -30,14 +30,14 @@ class Editor : FrameworkElement {
   }
 }
 
-class App {
+partial class App {
   [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int n);
   const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
   static readonly string[] ScreenColors = { "coral", "red", "orange", "amber", "green", "lime", "teal", "blue", "royal", "violet", "pink" };
   static readonly Dictionary<string, string> ColorNames = new Dictionary<string, string> { { "white", "White" }, { "grey", "Gray" }, { "coral", "Coral" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "green", "Green" }, { "lime", "Lime" }, { "teal", "Teal" }, { "blue", "Blue" }, { "royal", "Royal blue" }, { "violet", "Violet" }, { "pink", "Pink" } };
 
   public readonly Window Win; public readonly Hud Hud; readonly Radio radio; readonly Seat seat; readonly string home;
-  public Layout Cur, Sent; RadioFiles onRadio; readonly List<Layout> undo = new List<Layout>(); string editing = "";
+  public Layout Cur, Sent; RadioFiles onRadio; readonly List<Step> undo = new List<Step>(); string editing = "";
   public string Selected = "act1"; int layer, position; bool views, onHud, updating; public bool Busy;
   readonly Editor editor = new Editor(); readonly HudView mini, close; readonly Dictionary<string, object> named = new Dictionary<string, object>();
   public volatile string Drive; volatile bool polling = true; public Func<List<string>> FindRadios = Card.Radios;
@@ -49,32 +49,34 @@ class App {
   public App(Radio radio, Seat seat, HudSettings settings, string home) {
     this.radio = radio; this.seat = seat; this.home = home; Directory.CreateDirectory(home);
     onRadio = Card.LoadCopy(home); try { Sent = Layout.Read(onRadio); } catch (Unsupported) { onRadio = new RadioFiles { Model = Assets.Model, Light = Assets.Light }; Sent = Layout.Read(onRadio); }
-    Cur = Sent.Copy(); Hud = new Hud(radio, Sent, settings, seat);
+    Cur = Sent.Copy(); LoadPending(); FindGame(); Hud = new Hud(radio, Sent, settings, seat);
     using (var s = Assets.Open("window")) Win = (Window)XamlReader.Load(s);
     using (var s = Assets.Open("icon")) Win.Icon = BitmapFrame.Create(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
     Win.Height = Math.Min(Win.Height, SystemParameters.WorkArea.Height - 20); Win.Width = Math.Min(Win.Width, SystemParameters.WorkArea.Width - 20);
     Win.SourceInitialized += delegate { int on = 1; DwmSetWindowAttribute(new WindowInteropHelper(Win).Handle, 20, ref on, 4); };
-    Win.Closing += delegate(object o, System.ComponentModel.CancelEventArgs e) { e.Cancel = true; EndEdit(); if (!Busy) Win.Hide(); };
+    Win.Closing += delegate(object o, System.ComponentModel.CancelEventArgs e) { e.Cancel = true; EndEdit(); if (Busy) return; if (both) CloseDialog(); SavePending(); Win.Hide(); };
     mini = new HudView(radio, Sent) { IsHitTestVisible = true, Cursor = Cursors.SizeAll }; close = new HudView(radio, Sent) { Width = 480 };
     Get<Viewbox>("ScreenBox").Child = editor; Get<Viewbox>("CloseUp").Child = close; Get<Canvas>("Monitor").Children.Add(mini);
     Wire(); Render();
     var tick = new DispatcherTimer(); tick.Interval = TimeSpan.FromMilliseconds(500); tick.Tick += delegate { Status(); }; tick.Start();
-    var t = new Thread(delegate() { while (polling) { try { if (radio.Connected) Drive = null; else { var l = FindRadios(); Drive = l.Count == 0 ? null : string.Join("|", l.ToArray()); } } catch (Exception) { Drive = null; } Thread.Sleep(1000); } }); t.IsBackground = true; t.Start();
+    var t = new Thread(delegate() { while (polling) { try { if (radio.Connected) Drive = null; else { var l = FindRadios(); Drive = l.Count == 0 ? null : string.Join("|", l.ToArray()); } } catch (Exception) { Drive = null; } try { playing = asking && GameBinds.GameRunning(); early = TooEarly(early, closed, playing, radio.Connected); closed = asking && !playing; } catch (Exception) { } Thread.Sleep(1000); } }); t.IsBackground = true; t.Start();
     Hud.Moved += RenderHud; Hud.MayQuit = delegate { return !Busy; };
   }
-  public void Stop() { polling = false; }
-  public void Open() { Win.Show(); if (Win.WindowState == WindowState.Minimized) Win.WindowState = WindowState.Normal; Win.Activate(); Render(); }
+  public void Stop() { polling = false; SavePending(); }
+  public void Open() { Win.Show(); if (Win.WindowState == WindowState.Minimized) Win.WindowState = WindowState.Normal; Win.Activate(); if (Get<Grid>("Overlay").Visibility != Visibility.Visible) FindGame(); Render(); }
 
   // ---- changes and undo: one step per edit, however many letters or slider moves it took ----
   public void Change(string what, Action act) {
-    var before = Cur.Copy(); act();
-    if (Cur.Changes(before) == 0) return;
+    var before = Now(); act();
+    if (Same(before)) return;
     if (what == "" || what != editing) undo.Add(before); editing = what;
-    if (what != "" && Cur.Changes(undo[undo.Count - 1]) == 0) { undo.RemoveAt(undo.Count - 1); editing = ""; }      // back where it started
+    if (what != "" && Same(undo[undo.Count - 1])) { undo.RemoveAt(undo.Count - 1); editing = ""; }      // back where it started
   }
+  Step Now() { return new Step { Look = Cur.Copy(), Plan = new Dictionary<int, string>(Plan) }; }
+  bool Same(Step s) { if (Cur.Changes(s.Look) != 0 || Plan.Count != s.Plan.Count) return false; foreach (var p in Plan) { string v; if (!s.Plan.TryGetValue(p.Key, out v) || v != p.Value) return false; } return true; }
   public void EndEdit() { editing = ""; }
   public int UndoCount { get { return undo.Count; } }
-  public void UndoOne() { EndEdit(); if (undo.Count == 0) return; Cur = undo[undo.Count - 1]; undo.RemoveAt(undo.Count - 1); Render(); }
+  public void UndoOne() { EndEdit(); if (undo.Count == 0) return; var s = undo[undo.Count - 1]; undo.RemoveAt(undo.Count - 1); Cur = s.Look; Plan.Clear(); foreach (var p in s.Plan) Plan[p.Key] = p.Value; if (game != null) Tidy(); Render(); }
 
   static TextBlock Block(string s, Style st) { return new TextBlock { Text = s, Style = st }; }
   Style St(string n) { return (Style)Win.FindResource(n); }
@@ -99,8 +101,11 @@ class App {
       int k = i; var s = sticks[i] = Slide(Layout.Sticks[i] + " softness", 0, 80, 5); stickNum[i] = Block("", St("Num")); stickNum[i].Width = 44; var l = Block(Layout.Sticks[i], St("Lab")); l.Foreground = CurveColor(i);
       s.ValueChanged += delegate { if (!updating) { Change("expo" + k, delegate { Cur.Expo[k] = (int)s.Value; }); Render(); } }; Get<StackPanel>("Sticks").Children.Add(Row(l, 44, s, stickNum[i]));
     }
+    var gs = Get<CheckBox>("GlowSB"); gs.Click += delegate { Change("", delegate { Cur.GlowModes = gs.IsChecked == true; if (Cur.GlowModes && Cur.Glow == "") Cur.Glow = "blue"; if (Cur.GlowModes && Cur.Bright == 0) Cur.Bright = 7; }); Render(); };
     var br = Get<Slider>("Bright"); br.LostMouseCapture += delegate { EndEdit(); }; br.LostKeyboardFocus += delegate { EndEdit(); };
     br.ValueChanged += delegate { if (!updating) { Change("bright", delegate { Cur.Bright = (int)br.Value; if (Cur.Glow == "") Cur.Glow = "blue"; }); Render(); } };
+
+    WireGame();
 
     // HUD settings
     corner = new ComboBox(); foreach (string c in new[] { "Bottom right", "Bottom left", "Top left", "Top right" }) corner.Items.Add(c); AutomationProperties.SetName(corner, "Start from");
@@ -164,22 +169,23 @@ class App {
   static Brush Rgb(int[] c) { return Art.C(c[0], c[1], c[2]); }
   public void Render() {
     updating = true;
-    Get<TextBlock>("Title").Text = onHud ? "HUD settings" : "Star Citizen controls"; Get<Button>("Toggle").Content = onHud ? "Back to controls" : "HUD settings";
+    Get<TextBlock>("Title").Text = onHud ? "Settings" : "Star Citizen controls"; Get<Button>("Toggle").Content = onHud ? "Back to controls" : "Settings";
     Get<ScrollViewer>("Controls").Visibility = Get<DockPanel>("ControlsFoot").Visibility = onHud ? Visibility.Collapsed : Visibility.Visible; Get<ScrollViewer>("HudPage").Visibility = Get<DockPanel>("HudFoot").Visibility = onHud ? Visibility.Visible : Visibility.Collapsed;
     foreach (string n in new[] { "Layer1", "Layer2" }) ((RadioButton)Get<StackPanel>(n).Children[layer]).IsChecked = true;
     Get<CheckBox>("Views1").IsChecked = Get<CheckBox>("Views2").IsChecked = views;
     int on = 0; foreach (bool b in Cur.Show) if (b) on++; for (int i = 0; i < 4; i++) { sections[i].IsChecked = Cur.Show[i]; sections[i].IsEnabled = !(Cur.Show[i] && on == 1); }
     for (int i = 0; i < 3; i++) { sticks[i].Value = Cur.Expo[i]; stickNum[i].Text = Cur.Expo[i] + "%"; } DrawCurve();
     Get<Slider>("Bright").Value = Cur.Bright; Get<TextBlock>("BrightNum").Text = Cur.Bright == 0 ? "Off" : Cur.Bright + "%";
-    var ring = Get<Ellipse>("Ring"); ring.Stroke = Cur.Bright == 0 ? Art.C(62, 70, 87) : Cur.Glow == "" ? Brushes.Gray : Rgb(Palette.Led[Cur.Glow]); ring.Opacity = Cur.Bright == 0 ? 1 : .35 + Math.Min(40, Cur.Bright) / 62.0;
-    var gn = Get<TextBlock>("GlowNote"); gn.Text = Cur.Glow == "" ? "The radio has a color this app doesn’t know. It stays until you pick another." : ""; gn.Visibility = gn.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+    var ring = Get<Ellipse>("Ring"); ring.Stroke = Cur.Bright == 0 ? Art.C(62, 70, 87) : Cur.Glow == "" ? Brushes.Gray : Rgb(Cur.GlowModes ? Palette.Glow(Cur.FindSwitch("sb").Color[layer]) : Palette.Led[Cur.Glow]); ring.Opacity = Cur.Bright == 0 ? 1 : .35 + Math.Min(40, Cur.Bright) / 62.0;
+    var gn = Get<TextBlock>("GlowNote"); Get<CheckBox>("GlowSB").IsChecked = Cur.GlowModes; Get<WrapPanel>("GlowColors").Visibility = Cur.GlowModes ? Visibility.Collapsed : Visibility.Visible; var sbw = Cur.FindSwitch("sb").Pos;
+    gn.Text = Cur.GlowModes ? sbw[0] + ", " + sbw[1] + " and " + sbw[2] + " each use their own screen color. Click SB to change them." : Cur.Glow == "" ? "The radio has a color this app doesn’t know. It stays until you pick another." : ""; gn.Visibility = gn.Text == "" ? Visibility.Collapsed : Visibility.Visible;
     Swatches(Get<WrapPanel>("GlowColors"), "glow", new List<string>(Palette.Led.Keys), Palette.Led, Cur.Glow, false, delegate(string c) { Change("", delegate { Cur.Glow = c; if (Cur.Bright == 0) Cur.Bright = 7; }); });
-    Inspect(); updating = false; Redraw(); RenderHud(); Status();
+    Inspect(); RenderGame(); updating = false; Redraw(); RenderHud(); Status();
   }
   void Redraw() {      // the parts that follow while you type
     editor.Shown = Cur; editor.Layer = layer; editor.Views = views; editor.Art.Selected = Selected; editor.InvalidateVisual();
     int n = Cur.Changes(Sent); Get<TextBlock>("Dirty").Text = n == 0 ? "No unsent changes" : n + (n == 1 ? " unsent change" : " unsent changes");
-    Get<Button>("Send").IsEnabled = n > 0; Get<Button>("Undo").IsEnabled = undo.Count > 0; Get<Button>("Restore").IsEnabled = Card.Backups(home).Count > 0;
+    Get<Button>("Send").IsEnabled = n > 0; Get<Button>("Undo").IsEnabled = undo.Count > 0; Get<Button>("Restore").IsEnabled = Card.Backups(home).Count > 0 || GameBackups; Foot(n); unsaved = true;
   }
   void DrawCurve() {
     var c = Get<Canvas>("Curve"); c.Children.Clear();
@@ -227,19 +233,20 @@ class App {
       Swatches(w, "color", all, Palette.Screen, s.Color[at], false, delegate(string v) { Change("", delegate { Cur.FindSwitch(id).Color[at] = v; }); }); add(w);
       add(Block(id == "sa" ? "Sets which way the throttle pushes. Only the words and colors can change here. The HUD can’t show this switch, because the radio doesn’t send it over USB."
         : id == "sc" ? "Sets what the right stick does. Precise also cuts thrust, side, up/down and yaw to half. Only the words and colors can change here. The HUD can’t show this switch, because the radio doesn’t send it over USB."
-        : id == "sb" ? "Sends game buttons 13, 14 and 15, one per position. In the middle, buttons 1 to 6 control ship power and right trim right resets it." : "Sends game buttons 16, 17 and 18, one per position. Up and down move the landing gear. The middle doesn’t move the gear. It turns buttons 1 to 3 into camera views, even in Power mode.", St("Hint")));
+        : id == "sb" ? "Sends game buttons 13, 14 and 15, one per position. In the middle, buttons 1 to 6 control ship power and right trim right resets it." : "Sends game buttons 16, 17 and 18, one per position. Up and down move the landing gear. The middle doesn’t move the gear. It turns buttons 1 to 3 into three extra buttons, even in Power mode.", St("Hint")));
       return;
     }
     var tile = Cur.Find(Selected); string sel = Selected; bool pw = sel.StartsWith("pow"), but = sel.StartsWith("but"), act = sel.StartsWith("act"), view = sel.StartsWith("view");
     add(Block(pw ? "Button " + tile.Tag[0] + " in Power mode" : view ? "Button " + tile.Tag[0] + " with SD in the middle" : sel == "reset1" ? "Right trim right in Power mode" : Where(tile), St("H")));
     if (pw) add(Row(Block("Group", St("Lab")), L, NameBox("Group", tile.Tag.Substring(2), 8, 53, delegate(string v) { int i = sel[3] - '1'; foreach (int j in new[] { i, i ^ 1 }) Cur.Pow[j].Tag = (j + 1) + " " + v; }), null));
     if (view) add(Row(Block("Group", St("Lab")), L, NameBox("Group", tile.Tag.Substring(2), 8, 53, delegate(string v) { for (int j = 0; j < 3; j++) Cur.View[j].Tag = (j + 1) + " " + v; }), null));
+    if (act || but || view) ActionRow(add, tile, L);
     add(Row(Block("Name", St("Lab")), L, NameBox("Name", tile.Name, 9, 67, delegate(string v) { Cur.Find(sel).Name = v; }), null)); add(say);
     var colors = new WrapPanel(); Swatches(colors, "color", new List<string>(ScreenColors), Palette.Screen, tile.Color, act, delegate(string v) { Change("", delegate { Cur.Find(sel).Color = v; }); });
     var cl = Block("Color", St("Lab")); cl.VerticalAlignment = VerticalAlignment.Top; cl.Margin = new Thickness(0, 5, 0, 0); add(Row(cl, L, colors, null));
     if (but) add(Block("Also sets the light in the real button. It turns white while you press it.", St("Hint"))); if (pw || view) add(Block("Only changes the screens, not the light in the button.", St("Hint")));
     add(Row(Block("Sends", St("Lab")), L, new TextBlock { Text = "Game button " + tile.Button + (act || but ? tile.Hold ? ", held as long as you press" : ", one tap per press" : view ? ", one tap per press" : ""), TextWrapping = TextWrapping.Wrap }, null));
-    if (view) { add(Block("Changes the camera. Views can be renamed, but not swapped.", St("Hint"))); return; }
+    if (view) { add(Block(game != null ? "Works while SD is in the middle. Pick any tap action for it. It can’t be swapped." : "An extra button that works while SD is in the middle. It does nothing until it has a job in Star Citizen. It can be renamed, but not swapped.", St("Hint"))); return; }
     if (!act && !but) { add(Block((pw ? "Tap for one step, hold for the maximum or minimum. " : "Puts ship power back to normal. ") + "Power controls can be renamed, but not swapped.", St("Hint"))); return; }
     var with = new ComboBox(); AutomationProperties.SetName(with, "Swap with"); with.Items.Add("Choose a control"); with.SelectedIndex = 0; var ids = new List<string> { null };
     foreach (var o in Cur.Swappable()) if (o.Id != sel) { with.Items.Add(Where(o) + ": " + o.Name); ids.Add(o.Id); }
@@ -247,10 +254,10 @@ class App {
     var go = new Button { Content = "Swap", IsEnabled = false, Margin = new Thickness(10, 0, 0, 0) }; var note = Block(plain, St("Hint")); named["SwapWith"] = with; named["Swap"] = go; named["SwapNote"] = note;
     with.SelectionChanged += delegate {
       string o = ids[with.SelectedIndex]; go.IsEnabled = o != null; if (o == null) { note.Text = plain; note.Style = St("Hint"); return; }
-      var w = Layout.Effects(sel, Cur.Find(o), o); w.AddRange(Layout.Effects(o, Cur.Find(sel), sel)); note.Style = St(w.Count > 0 ? "Warn" : "Hint"); note.Text = w.Count > 0 ? "After swapping: " + string.Join(" ", w.ToArray()) : "No side effects. It works in Star Citizen as soon as it’s on the radio.";
+      var w = Effects(sel, Cur.Find(o), o); w.AddRange(Effects(o, Cur.Find(sel), sel)); note.Style = St(w.Count > 0 ? "Warn" : "Hint"); note.Text = w.Count > 0 ? "After swapping: " + string.Join(" ", w.ToArray()) : "No side effects. It works in Star Citizen as soon as it’s on the radio.";
     };
     go.Click += delegate { string o = ids[with.SelectedIndex]; if (o == null) return; EndEdit(); Change("", delegate { Cur.Swap(sel, o); }); Render(); ((ComboBox)named["SwapWith"]).Focus(); };
-    add(Row(Block("Swap with", St("Lab")), L, with, go)); add(note); foreach (string e in Layout.Effects(sel, tile, null)) add(Block(e, St("Warn")));
+    add(Row(Block("Swap with", St("Lab")), L, with, go)); add(note); foreach (string e in Effects(sel, tile, null)) add(Block(e, St("Warn")));
   }
 
   void RenderHud() {
@@ -270,21 +277,24 @@ class App {
   }
   static string Way(int v, string a, string b) { return v == 0 ? "0" : Math.Abs(v) + " " + (v > 0 ? a : b); }
   Seat.State lastSeat = (Seat.State)(-1); bool lastWorking;
+  // Star Citizen only looks for controllers when it starts, so this only counts when the app saw it start
+  volatile bool early; bool closed; public static bool TooEarly(bool was, bool closed, bool playing, bool joystick) { return playing && (was || closed && !joystick); }
   void Status() {
     bool joy, wrong; lock (radio.Lock) { joy = radio.Connected; wrong = radio.WrongModel; } string d = Drive; Hud.View.Storage = mini.Storage = !joy && d != null;
-    Get<TextBlock>("RadioStat").Text = joy ? wrong ? "Radio: another model" : "Radio: joystick, Star Citizen" : d != null ? "Radio: USB Storage" : "Radio: not found"; Get<Ellipse>("RadioDot").Fill = Art.Named(joy && !wrong ? "green" : joy || d != null ? "amber" : "coral");
+    Get<TextBlock>("RadioStat").Text = early ? joy ? "Radio: restart Star Citizen so it finds it" : "Radio: connect it, then restart Star Citizen" : joy ? wrong ? "Radio: another model" : "Radio: joystick, Star Citizen" : d != null ? "Radio: USB Storage" : "Radio: not found"; Get<Ellipse>("RadioDot").Fill = Art.Named(joy && !wrong && !early ? "green" : joy || d != null ? "amber" : "coral");
     var s = seat.Now; bool al = Hud.Set.Always;
     Get<TextBlock>("GameStat").Text = al ? "Game: not needed" : s == Seat.State.Pilot ? "Game: pilot seat" : s == Seat.State.NoPassphrase ? "Game: no passphrase" : s == Seat.State.Refused ? "Game: passphrase refused" : s == Seat.State.NoService ? "Game: not found" : "Game: not in the pilot seat";
     Get<Ellipse>("GameDot").Fill = Art.Named(al ? "grey" : s == Seat.State.Pilot ? "green" : s == Seat.State.NoService ? "coral" : "amber");
     var mn = Get<TextBlock>("MonitorNote"); mn.Text = Hud.IsVisible ? "" : "Hidden right now. " + (al || s == Seat.State.Pilot || s == Seat.State.NoPassphrase ? "Press Ctrl+Alt+H to show it." : "It shows when you take the pilot seat."); mn.Visibility = mn.Text == "" ? Visibility.Collapsed : Visibility.Visible; mini.Opacity = Hud.IsVisible ? 1 : .35;
     if (Win.IsVisible && onHud && (s != lastSeat || Hud.View.Working != lastWorking) && !mini.IsMouseCaptured) RenderHud(); lastSeat = s; lastWorking = Hud.View.Working;
+    FollowGame(); if (unsaved && !Busy) SavePending();
     if (waiting != null) waiting();
   }
 
   // ---- send, restore and read ----
   Action waiting; StackPanel Dlg { get { return Get<StackPanel>("Dialog"); } }
   public string DialogText { get { string s = ""; foreach (var c in Dlg.Children) { var t = c as TextBlock; if (t != null) s += t.Text + "\n"; } return s; } }
-  void CloseDialog() { waiting = null; Get<Grid>("Overlay").Visibility = Visibility.Collapsed; Get<Grid>("Everything").IsEnabled = true; Render(); }
+  void CloseDialog() { waiting = null; fit = null; both = armed = false; Get<Grid>("Overlay").Visibility = Visibility.Collapsed; Get<Grid>("Everything").IsEnabled = true; Render(); }
   void Page(string title, string head, string text, params object[] more) {
     Dlg.Children.Clear(); var t = Block(title, St("H")); t.FontSize = 18; Dlg.Children.Add(t); if (head != "") { var h = Block(head, St("H")); h.TextWrapping = TextWrapping.Wrap; h.Margin = new Thickness(0, 6, 0, 0); Dlg.Children.Add(h); }
     if (text != "") Dlg.Children.Add(Block(text, St("Hint"))); foreach (object o in more) if (o != null) Dlg.Children.Add((UIElement)o);
@@ -295,7 +305,8 @@ class App {
     Dlg.Children.Add(p); var f = last; f.Dispatcher.BeginInvoke(new Action(delegate { f.Focus(); }), DispatcherPriority.Input);
   }
   public void Start(string kind) {
-    EndEdit(); Get<Grid>("Overlay").Visibility = Visibility.Visible; Get<Grid>("Everything").IsEnabled = false; Ask(kind);
+    EndEdit(); Get<Grid>("Overlay").Visibility = Visibility.Visible; Get<Grid>("Everything").IsEnabled = false;
+    Get<Grid>("Overlay").UpdateLayout(); if (kind == "send" && TwoParts) SendBoth(); else if (kind == "restore") AskRestore(); else Ask(kind);
   }
   static readonly Dictionary<string, string[]> Words = new Dictionary<string, string[]> {
     { "send", new[] { "Send to radio", "Send", "Done, and every file matches" } }, { "restore", new[] { "Restore a backup", "Restore", "Restored, and every file matches" } }, { "read", new[] { "Read from radio", "Read", "The editor now matches the radio" } } };
@@ -307,17 +318,27 @@ class App {
     }
     waiting = delegate { if (Drive == null) { waiting = null; Ask(kind); } };
     if (d.IndexOf('|') >= 0) { Page(w[0], "Two radios are connected", "Unplug the one you don’t want to change, then try again."); Buttons("Close", new Action(CloseDialog)); return; }
-    int n = Cur.Changes(Sent); ComboBox pick = null; List<Card.Backup> all = null;
+    int n = Cur.Changes(Sent); bool cut = false; try { cut = Card.CutShort(d, home) != null; } catch (IOException) { } catch (UnauthorizedAccessException) { } ComboBox pick = null; List<Card.Backup> all = null;
     if (kind == "restore") { all = Card.Backups(home); all.Reverse(); pick = new ComboBox { Margin = new Thickness(0, 12, 0, 0) }; foreach (var b in all) pick.Items.Add(b.Title); pick.SelectedIndex = 0; AutomationProperties.SetName(pick, "Backup"); named["Backup"] = pick; }
-    Page(w[0], "Radio found on drive " + d.Substring(0, 2), kind == "read" ? n > 0 ? "This replaces your unsent changes in the editor. You can undo it. Nothing on the radio changes." : "Nothing on the radio changes."
-      : "Only the Star Citizen files will change. The app backs them up on this PC first." + (kind == "restore" && n > 0 ? " Your unsent changes in the editor are replaced, but you can undo that." : ""), pick);
+    Page(w[0], "Radio found on drive " + d.Substring(0, 2), (cut ? "An earlier send was cut short, so the app puts the old files back first. " : "") + (kind == "read" ? n > 0 ? "This replaces your unsent changes in the editor. You can undo it." + (cut ? "" : " Nothing on the radio changes.") : cut ? "" : "Nothing on the radio changes."
+      : "Only the Star Citizen files will change. The app backs them up on this PC first." + (kind == "restore" && n > 0 ? " Your unsent changes in the editor are replaced, but you can undo that." : "")), pick);
     Buttons("Cancel", new Action(CloseDialog), w[1], new Action(delegate { waiting = null; Run(kind, d, kind == "restore" ? all[pick.SelectedIndex].Folder : null); }));
   }
   void Run(string kind, string drive, string backup) {
     Busy = true; var steps = new List<TextBlock>(); string[] text = kind == "read" ? new[] { "Read the Star Citizen files" } : new[] { "Back up the radio’s current files", "Copy the " + (kind == "send" ? "new" : "backup") + " files", "Read them back and compare" };
     Page(Words[kind][0], "Don’t unplug the radio", ""); foreach (string s in text) { var t = Block("○  " + s, St("Hint")); t.FontSize = 15; steps.Add(t); Dlg.Children.Add(t); }
-    var want = Cur.Copy(); var expected = Sent.Copy(); var ui = Dispatcher.CurrentDispatcher;
+    var ui = Dispatcher.CurrentDispatcher;
     Action<int> step = delegate(int k) { ui.BeginInvoke(new Action(delegate { for (int i = 0; i < steps.Count; i++) { steps[i].Text = (i < k ? "✓" : i == k ? "●" : "○") + steps[i].Text.Substring(1); steps[i].Foreground = i <= k ? Brushes.White : Art.Named("grey"); } })); };
+    Work(kind, drive, backup, step, delegate(string error, bool conflict, bool repaired, string saved) {
+      if (conflict) { Conflict(Words[kind][0], "Nothing was changed."); return; }
+      if (error != null) { Page(Words[kind][0], "Not finished", error); Buttons("Close", new Action(CloseDialog), "Try again", new Action(delegate { Ask(kind); })); return; }
+      Page(Words[kind][0], Words[kind][2], (repaired ? "An earlier send was cut short, so the old files were put back first. " : "") + "Eject the drive in Windows, then restart the radio and choose USB Joystick. Do that before you start Star Citizen." + saved); Buttons("Close", new Action(CloseDialog)); Render();
+    });
+  }
+  void Conflict(string title, string what) { Page(title, "The radio has different settings than this app last saw", what + " Read from the radio first, then make your changes again. You can undo the read to look at what you had."); Buttons("Close", new Action(CloseDialog), "Read from radio", new Action(delegate { Ask("read"); })); }
+  // Talks to the radio on its own thread, then reports back: an error, a conflict, whether old files were put back first, and a note if the app's own copy failed
+  void Work(string kind, string drive, string backup, Action<int> step, Action<string, bool, bool, string> done) {
+    var want = Cur.Copy(); var expected = Sent.Copy(); var ui = Dispatcher.CurrentDispatcher;
     var work = new Thread(delegate() {
       RadioFiles files = null; Layout got = null; string error = null; bool conflict = false, repaired = false;
       try {
@@ -327,12 +348,13 @@ class App {
         if (files != null) got = Layout.Read(files);
       } catch (CardError e) { error = e.Message; } catch (Unsupported e) { error = e.Message; } catch (IOException) { error = "The radio stopped answering. Plug it back in as USB Storage and try again."; } catch (UnauthorizedAccessException) { error = "Windows won’t let the app change the radio’s files. The card may be locked."; }
       ui.BeginInvoke(new Action(delegate {
-        Busy = false; Action again = delegate { Ask(kind); };
-        if (conflict) { Page(Words[kind][0], "The radio has different settings than this app last saw", "Nothing was changed. Read from the radio first, then make your changes again. You can undo the read to look at what you had."); Buttons("Close", new Action(CloseDialog), "Read from radio", new Action(delegate { Ask("read"); })); return; }
-        if (error != null) { Page(Words[kind][0], "Not finished", error); Buttons("Close", new Action(CloseDialog), "Try again", again); return; }
-        if (kind != "send" && Cur.Changes(got) != 0) undo.Add(Cur.Copy());
-        onRadio = files; Sent = got; Cur = got.Copy(); string saved = ""; try { Card.SaveCopy(home, files); } catch (IOException) { saved = " The app could not save its own copy, so use Read from radio next time you open it."; } catch (UnauthorizedAccessException) { saved = " The app could not save its own copy, so use Read from radio next time you open it."; }
-        Page(Words[kind][0], Words[kind][2], (repaired ? "An earlier send was cut short, so the old files were put back first. " : "") + "Eject the drive in Windows, then restart the radio and choose USB Joystick." + saved); Buttons("Close", new Action(CloseDialog)); Hud.View.Shown = Sent; Hud.Place(); Render();
+        Busy = false; string saved = "";
+        if (!conflict && error == null) {
+          Landed(kind, got); onRadio = files; Sent = got; Cur = got.Copy(); const string sorry = " The app could not save its own copy, so use Read from radio next time you open it.";
+          try { Card.SaveCopy(home, files); } catch (IOException) { saved = sorry; } catch (UnauthorizedAccessException) { saved = sorry; }
+          SavePending(); Hud.View.Shown = Sent; Hud.Place();
+        }
+        done(error, conflict, repaired, saved);
       }));
     }); work.IsBackground = false; work.Start();
   }
@@ -345,7 +367,9 @@ static class Program {
     bool first; using (new Mutex(true, "TX15RadioHudApp", out first)) using (var open = new EventWaitHandle(false, EventResetMode.AutoReset, "TX15RadioHudAppOpen")) {
       if (!first) { open.Set(); return 0; }
       if (Array.IndexOf(args, "--offstage") >= 0) Hud.Offstage = true;      // for testing
-      var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; string home = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data"); Directory.CreateDirectory(home);
+      var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; string home = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
+      try { Directory.CreateDirectory(home); File.WriteAllText(System.IO.Path.Combine(home, "check.tmp"), ""); File.Delete(System.IO.Path.Combine(home, "check.tmp")); }
+      catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; MessageBox.Show("Radio HUD can’t save its files in this folder. Move the app folder somewhere else, such as Documents, and start it again.", "Radio HUD"); return 1; }
       var r = new Radio(); r.Start(); var seat = new Seat(System.IO.Path.Combine(home, "passphrase.txt"), 2942); seat.Start();
       var a = new App(r, seat, new HudSettings(System.IO.Path.Combine(home, "hud-settings.txt")), home);
       using (var tray = new System.Windows.Forms.NotifyIcon()) {
